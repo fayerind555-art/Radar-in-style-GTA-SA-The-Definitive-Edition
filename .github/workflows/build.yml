@@ -26,22 +26,47 @@ jobs:
         run: |
           "PLUGIN_SDK_DIR=$env:GITHUB_WORKSPACE\plugin-sdk" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Build Plugin SDK (plugin_sa, Release Win32)
+      - name: Inspect Plugin SDK
         shell: pwsh
         run: |
-          $proj = Get-ChildItem -Path plugin-sdk -Recurse -Filter "plugin_sa.vcxproj" | Select-Object -First 1
-          if (-not $proj) { throw "plugin_sa.vcxproj not found in plugin-sdk" }
-          msbuild $proj.FullName /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /m
+          Get-ChildItem plugin-sdk | Select-Object -ExpandProperty Name
+          "-----"
+          Get-ChildItem plugin-sdk -Recurse -Depth 3 -Include *.sln,*.vcxproj,premake5.lua,*.bat | Select-Object -ExpandProperty FullName
+
+      - name: Generate Plugin SDK projects (premake) if needed
+        shell: pwsh
+        run: |
+          $sln = Get-ChildItem plugin-sdk -Filter "*.sln" | Select-Object -First 1
+          if ($sln) { "Found $($sln.Name), skipping premake"; exit 0 }
+          if (-not (Test-Path plugin-sdk\premake5.lua)) { throw "No .sln and no premake5.lua in plugin-sdk. Send the Inspect output." }
+          Invoke-WebRequest -Uri "https://github.com/premake/premake-core/releases/download/v5.0.0-beta2/premake-5.0.0-beta2-windows.zip" -OutFile premake.zip
+          Expand-Archive premake.zip -DestinationPath premake
+          Push-Location plugin-sdk
+          & ..\premake\premake5.exe vs2022
+          Pop-Location
+          Get-ChildItem plugin-sdk -Filter "*.sln"
+
+      - name: Build Plugin SDK (plugin_sa)
+        shell: pwsh
+        run: |
+          $sln = Get-ChildItem plugin-sdk -Filter "*.sln" | Select-Object -First 1
+          if (-not $sln) { throw "Still no .sln in plugin-sdk root. Send the Inspect output." }
+          msbuild $sln.FullName /t:plugin_sa /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /m
+          if ($LASTEXITCODE -ne 0) {
+            "Retrying with Platform=x86"
+            msbuild $sln.FullName /t:plugin_sa /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=v143 /m
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Plugin SDK build failed" }
           Get-ChildItem plugin-sdk\output\lib
 
       - name: Build radar-trilogy-sa.asi
         shell: pwsh
         run: |
           msbuild radar-trilogy-sa.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /m
+          if ($LASTEXITCODE -ne 0) { throw "ASI build failed" }
 
       - name: Upload result
         uses: actions/upload-artifact@v4
         with:
           name: radar-trilogy-sa
-          path: |
-            bin/GTA-SA/Release/*.asi
+          path: bin/GTA-SA/Release/*.asi

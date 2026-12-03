@@ -1,0 +1,47 @@
+name: Build ASI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+
+      - name: Checkout Plugin SDK
+        uses: actions/checkout@v4
+        with:
+          repository: DK22Pac/plugin-sdk
+          path: plugin-sdk
+          submodules: recursive
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Set PLUGIN_SDK_DIR
+        shell: pwsh
+        run: |
+          "PLUGIN_SDK_DIR=$env:GITHUB_WORKSPACE\plugin-sdk" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build Plugin SDK (plugin_sa, Release Win32)
+        shell: pwsh
+        run: |
+          $proj = Get-ChildItem -Path plugin-sdk -Recurse -Filter "plugin_sa.vcxproj" | Select-Object -First 1
+          if (-not $proj) { throw "plugin_sa.vcxproj not found in plugin-sdk" }
+          msbuild $proj.FullName /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /m
+          Get-ChildItem plugin-sdk\output\lib
+
+      - name: Build radar-trilogy-sa.asi
+        shell: pwsh
+        run: |
+          msbuild radar-trilogy-sa.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /m
+
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-trilogy-sa
+          path: |
+            bin/GTA-SA/Release/*.asi

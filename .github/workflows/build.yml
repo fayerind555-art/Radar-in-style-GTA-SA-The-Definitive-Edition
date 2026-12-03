@@ -29,35 +29,27 @@ jobs:
       - name: Inspect Plugin SDK
         shell: pwsh
         run: |
+          "== root =="
           Get-ChildItem plugin-sdk | Select-Object -ExpandProperty Name
-          "-----"
-          Get-ChildItem plugin-sdk -Recurse -Depth 3 -Include *.sln,*.vcxproj,premake5.lua,*.bat | Select-Object -ExpandProperty FullName
+          "== project/solution/premake files =="
+          Get-ChildItem plugin-sdk -Recurse -Depth 5 -Include *.sln,*.vcxproj,premake*.lua,*.bat |
+            Where-Object { $_.FullName -notmatch 'examples' } |
+            Select-Object -ExpandProperty FullName
 
-      - name: Generate Plugin SDK projects (premake) if needed
+      - name: Build Plugin SDK lib (plugin_sa)
         shell: pwsh
         run: |
-          $sln = Get-ChildItem plugin-sdk -Filter "*.sln" | Select-Object -First 1
-          if ($sln) { "Found $($sln.Name), skipping premake"; exit 0 }
-          if (-not (Test-Path plugin-sdk\premake5.lua)) { throw "No .sln and no premake5.lua in plugin-sdk. Send the Inspect output." }
-          Invoke-WebRequest -Uri "https://github.com/premake/premake-core/releases/download/v5.0.0-beta2/premake-5.0.0-beta2-windows.zip" -OutFile premake.zip
-          Expand-Archive premake.zip -DestinationPath premake
-          Push-Location plugin-sdk
-          & ..\premake\premake5.exe vs2022
-          Pop-Location
-          Get-ChildItem plugin-sdk -Filter "*.sln"
-
-      - name: Build Plugin SDK (plugin_sa)
-        shell: pwsh
-        run: |
-          $sln = Get-ChildItem plugin-sdk -Filter "*.sln" | Select-Object -First 1
-          if (-not $sln) { throw "Still no .sln in plugin-sdk root. Send the Inspect output." }
-          msbuild $sln.FullName /t:plugin_sa /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /m
-          if ($LASTEXITCODE -ne 0) {
-            "Retrying with Platform=x86"
-            msbuild $sln.FullName /t:plugin_sa /p:Configuration=Release /p:Platform=x86 /p:PlatformToolset=v143 /m
-          }
+          $projs = Get-ChildItem plugin-sdk -Recurse -Filter *.vcxproj |
+            Where-Object { $_.FullName -match 'plugin_sa' -and $_.FullName -notmatch 'examples|tools' }
+          "Candidate projects:"
+          $projs | ForEach-Object { $_.FullName }
+          $proj = $projs | Select-Object -First 1
+          if (-not $proj) { throw "No plugin_sa project found. Send the Inspect step output." }
+          "Building $($proj.FullName)"
+          msbuild $proj.FullName /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /m
           if ($LASTEXITCODE -ne 0) { throw "Plugin SDK build failed" }
-          Get-ChildItem plugin-sdk\output\lib
+          "== libs =="
+          Get-ChildItem plugin-sdk -Recurse -Filter *.lib | Select-Object -ExpandProperty FullName
 
       - name: Build radar-trilogy-sa.asi
         shell: pwsh
